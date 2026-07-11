@@ -1,0 +1,1 @@
+"""Model operations and routing (Parts 3–4)."""

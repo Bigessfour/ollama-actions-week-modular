@@ -1,0 +1,1 @@
+"""Git and directory operations (Part 5)."""
