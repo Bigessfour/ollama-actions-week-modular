@@ -13,21 +13,14 @@ concurrency:
 
 env:
   PYTHONPATH: ${{ github.workspace }}
-  OLLAMA_HOST: http://127.0.0.1:11434
+  # host:port only — setup-ollama builds http:// URLs (do not include http:// here)
+  OLLAMA_HOST: 127.0.0.1:11434
 
 jobs:
   multi-model-pipeline:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Cache Ollama models
-        uses: actions/cache@v4
-        with:
-          path: ~/.ollama
-          key: ollama-models-${{ runner.os }}-${{ hashFiles('config.yaml') }}-v1
-          restore-keys: |
-            ollama-models-${{ runner.os }}-
 
       - name: Setup Ollama (cached)
         uses: ./.github/actions/setup-ollama
