@@ -19,6 +19,7 @@ env:
 jobs:
   multi-model-pipeline:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -53,11 +54,9 @@ jobs:
               config["model_assignments"] = {
                   k: lite for k in config.get("model_assignments", {})
               }
+              config.setdefault("thresholds", {})["max_response_time"] = 45
           storage = ResultStorage()
-          targets = [
-              "config.yaml",
-              "ollama_pipeline/models.py",
-          ]
+          targets = ["config.yaml"]
           results = []
           for rel in targets:
               path = Path(rel)

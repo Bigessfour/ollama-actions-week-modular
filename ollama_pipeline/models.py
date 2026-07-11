@@ -62,13 +62,20 @@ def _ollama_base_url() -> str:
     return host.rstrip("/")
 
 
-def _generate_via_api(model: str, prompt: str, timeout: int) -> str:
+def _generate_via_api(
+    model: str, prompt: str, timeout: int, *, num_predict: int | None = None
+) -> str:
+    options: dict[str, Any] = {"temperature": 0.3}
+    if num_predict is not None:
+        options["num_predict"] = num_predict
+    elif os.environ.get("OLLAMA_NUM_PREDICT"):
+        options["num_predict"] = int(os.environ["OLLAMA_NUM_PREDICT"])
     payload = json.dumps(
         {
             "model": model,
             "prompt": prompt,
             "stream": False,
-            "options": {"temperature": 0.3},
+            "options": options,
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -86,12 +93,16 @@ def _generate_via_api(model: str, prompt: str, timeout: int) -> str:
 
 
 @timed_operation
-def run_model_query(model: str, prompt: str, timeout: int = 60) -> str:
+def run_model_query(
+    model: str, prompt: str, timeout: int = 60, *, num_predict: int | None = None
+) -> str:
     start = time.time()
     last_error: Exception | None = None
     for attempt in range(1, 4):
         try:
-            text = _generate_via_api(model, prompt, timeout=timeout)
+            text = _generate_via_api(
+                model, prompt, timeout=timeout, num_predict=num_predict
+            )
             duration = time.time() - start
             print(f"Model {model} responded in {duration:.1f}s (API, attempt {attempt})")
             return text
@@ -134,7 +145,12 @@ class ModelRouter:
             "Classify as: code_review, documentation, or bug_analysis",
         )
         prompt = f"{prompt}\n\nContent:\n{content[:500]}"
-        result = run_model_query(self.classifier, prompt, timeout=min(30, self.max_time))
+        result = run_model_query(
+            self.classifier,
+            prompt,
+            timeout=min(30, self.max_time),
+            num_predict=32,
+        )
         lowered = result.lower()
         for task_type in ("code_review", "documentation", "bug_analysis"):
             if task_type in lowered:
@@ -157,7 +173,9 @@ class ModelRouter:
         model = self.select_model(task_type)
         prompt_template = self.prompts.get(task_type, "Analyze the following content.")
         prompt = f"{prompt_template}\n\nContent:\n{content[:4000]}"
-        analysis_text = run_model_query(model, prompt, timeout=self.max_time)
+        analysis_text = run_model_query(
+            model, prompt, timeout=self.max_time, num_predict=200
+        )
         elapsed = time.time() - started
         return {
             "task_type": task_type,
