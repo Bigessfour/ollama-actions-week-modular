@@ -11,6 +11,10 @@ on:
     branches: [main]
     types: [opened, synchronize]
 
+concurrency:
+  group: ai-pr-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: write
@@ -24,11 +28,21 @@ env:
   ANALYSIS_TYPE: documentation
 
 jobs:
+  day4-am-skip:
+    name: Day 4 AM (skip Day 2 AI review)
+    if: startsWith(github.head_ref, 'day4-am-')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Day 4 AM branch: use **Ollama Multi-Model Analysis Pipeline** workflow for grading evidence."
+          echo "Skipping Day 2 AI PR review / matrix jobs to avoid competing Ollama runs and noisy failures."
+
   # ============================================================
   # Part 4 Job 1: Setup — install Ollama, pull model, verify
   # ============================================================
   setup:
     name: Setup Ollama
+    if: ${{ !startsWith(github.head_ref, 'day4-am-') }}
     runs-on: ubuntu-latest
     outputs:
       model_version: ${{ steps.verify.outputs.model_version }}
@@ -70,6 +84,7 @@ jobs:
   # ============================================================
   analysis:
     name: AI Analysis
+    if: ${{ !startsWith(github.head_ref, 'day4-am-') }}
     needs: setup
     runs-on: ubuntu-latest
     env:
@@ -612,6 +627,7 @@ jobs:
   # ============================================================
   synthesis:
     name: AI Synthesis
+    if: ${{ !startsWith(github.head_ref, 'day4-am-') }}
     needs: analysis
     runs-on: ubuntu-latest
     steps:
@@ -676,6 +692,7 @@ jobs:
   # ============================================================
   report:
     name: Report and PR Comment
+    if: ${{ !startsWith(github.head_ref, 'day4-am-') }}
     needs: [analysis, synthesis]
     runs-on: ubuntu-latest
     steps:
@@ -847,6 +864,7 @@ jobs:
   # ============================================================
   matrix-analysis:
     name: Matrix AI (${{ matrix.model }} / ${{ matrix.prompt_style }})
+    if: ${{ !startsWith(github.head_ref, 'day4-am-') }}
     needs: setup
     runs-on: ubuntu-latest
     strategy:
@@ -937,7 +955,7 @@ jobs:
     name: Matrix Comparison
     needs: matrix-analysis
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ always() && !startsWith(github.head_ref, 'day4-am-') }}
     steps:
       - name: Download all matrix artifacts
         uses: actions/download-artifact@v4

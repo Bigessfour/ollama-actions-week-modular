@@ -1,0 +1,32 @@
+models:
+  classifier: llama3.2:1b
+  code_analyst: llama3.2:3b
+  documentation: llama3.2:1b
+  default: llama3.2:1b
+
+model_assignments:
+  code_review: llama3.2:3b
+  documentation: llama3.2:1b
+  bug_analysis: llama3.2:3b
+
+prompts:
+  classify: |
+    Classify this content as exactly one of: code_review, documentation, bug_analysis
+    Respond with only the classification, nothing else.
+  code_review: |
+    Analyze this code for potential issues and improvements.
+    Focus on: bugs, performance, security, maintainability.
+  documentation: |
+    Evaluate this documentation for quality and completeness.
+    Focus on: clarity, coverage, examples, accuracy.
+  bug_analysis: |
+    Review this content for likely bugs and failure modes.
+    Focus on: edge cases, error handling, regressions.
+
+thresholds:
+  max_response_time: 60
+  min_response_length: 50
+
+cache:
+  models_path: ~/.ollama
+  key_version: v1

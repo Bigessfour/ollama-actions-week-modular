@@ -52,9 +52,14 @@ runs:
         pkill -f 'ollama serve' 2>/dev/null || true
         sleep 1
 
-        # Prefer explicit host; reduces flaky 503s on shared runners
+        # host:port for ollama serve; strip scheme if workflow passed http://
         export OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+        OLLAMA_HOST="${OLLAMA_HOST#http://}"
+        OLLAMA_HOST="${OLLAMA_HOST#https://}"
+        export OLLAMA_HOST
+        OLLAMA_API="http://${OLLAMA_HOST}"
         echo "OLLAMA_HOST=$OLLAMA_HOST"
+        echo "OLLAMA_API=$OLLAMA_API"
 
         nohup ollama serve > /tmp/ollama-serve.log 2>&1 &
         echo $! > /tmp/ollama-serve.pid
@@ -62,7 +67,7 @@ runs:
 
         ready=0
         for i in $(seq 1 60); do
-          if curl -sf "http://${OLLAMA_HOST}/api/tags" >/dev/null 2>&1; then
+          if curl -sf "${OLLAMA_API}/api/tags" >/dev/null 2>&1; then
             echo "Ollama API ready (attempt $i)"
             ready=1
             break
@@ -83,7 +88,7 @@ runs:
           exit 1
         fi
 
-        curl -s "http://${OLLAMA_HOST}/api/tags" | head -c 500 || true
+        curl -s "${OLLAMA_API}/api/tags" | head -c 500 || true
         echo
 
     - name: Pull model (with retries)
@@ -92,10 +97,14 @@ runs:
         set -euo pipefail
         MODEL="${{ inputs.model }}"
         export OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+        OLLAMA_HOST="${OLLAMA_HOST#http://}"
+        OLLAMA_HOST="${OLLAMA_HOST#https://}"
+        export OLLAMA_HOST
+        OLLAMA_API="http://${OLLAMA_HOST}"
 
         wait_api() {
           for i in $(seq 1 30); do
-            if curl -sf "http://${OLLAMA_HOST}/api/tags" >/dev/null 2>&1; then
+            if curl -sf "${OLLAMA_API}/api/tags" >/dev/null 2>&1; then
               return 0
             fi
             sleep 2
@@ -114,7 +123,7 @@ runs:
 
         model_present() {
           # Prefer API (avoids CLI TTY/spinner issues in CI)
-          curl -sf "http://${OLLAMA_HOST}/api/tags" \
+          curl -sf "${OLLAMA_API}/api/tags" \
             | python3 -c "import sys,json; m='$MODEL'; tags=json.load(sys.stdin).get('models',[]); names=[x.get('name','') for x in tags]; sys.exit(0 if any(n==m or n.startswith(m) for n in names) else 1)" \
             2>/dev/null
         }
@@ -147,7 +156,7 @@ runs:
           # Fallback: pull via HTTP API (sometimes more reliable in CI)
           echo "Trying API pull fallback..."
           set +e
-          curl -sf "http://${OLLAMA_HOST}/api/pull" \
+          curl -sf "${OLLAMA_API}/api/pull" \
             -d "{\"name\":\"$MODEL\",\"stream\":false}" \
             -o /tmp/ollama-pull.json
           api_rc=$?
@@ -175,4 +184,4 @@ runs:
         fi
 
         echo "Models available:"
-        ollama list || curl -s "http://${OLLAMA_HOST}/api/tags"
+        ollama list || curl -s "${OLLAMA_API}/api/tags"

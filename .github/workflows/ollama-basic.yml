@@ -1,0 +1,112 @@
+name: Ollama Multi-Model Analysis Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: multi-model-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONPATH: ${{ github.workspace }}
+  # host:port only — setup-ollama builds http:// URLs (do not include http:// here)
+  OLLAMA_HOST: 127.0.0.1:11434
+
+jobs:
+  multi-model-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Ollama (cached)
+        uses: ./.github/actions/setup-ollama
+        with:
+          model: llama3.2:1b
+
+      - name: Install Python dependencies
+        run: |
+          pip install pyyaml
+          pip install -r requirements.txt
+
+      - name: Run multi-model repository analysis
+        run: |
+          python - <<'PY'
+          import copy
+          import os
+          from pathlib import Path
+          from ollama_pipeline.analysis import analyze_content
+          from ollama_pipeline.config import load_config
+          from ollama_pipeline.storage import ResultStorage
+
+          config = load_config()
+          if os.environ.get("CI"):
+              # One small model on the runner — routing still exercised via config
+              config = copy.deepcopy(config)
+              lite = "llama3.2:1b"
+              config.setdefault("models", {})
+              for key in ("classifier", "default", "code_analyst", "documentation"):
+                  config["models"][key] = lite
+              config["model_assignments"] = {
+                  k: lite for k in config.get("model_assignments", {})
+              }
+              config.setdefault("thresholds", {})["max_response_time"] = 45
+          storage = ResultStorage()
+          targets = ["config.yaml"]
+          results = []
+          for rel in targets:
+              path = Path(rel)
+              if not path.is_file():
+                  print(f"Skip missing: {rel}")
+                  continue
+              content = path.read_text(encoding="utf-8", errors="replace")
+              results.append(
+                  analyze_content(
+                      content,
+                      config=config,
+                      storage=storage,
+                      source_path=rel,
+                  )
+              )
+          if not results:
+              raise SystemExit("No target files analyzed")
+          print(f"Analyzed {len(results)} files")
+          for item in results:
+              print(
+                  f"- {item.source_path}: {item.task_classification} "
+                  f"via {item.model_used} ({item.execution_time}s)"
+              )
+          PY
+
+      - name: Generate historical report
+        run: python scripts/generate_report.py results
+
+      - name: Write job summary
+        run: |
+          {
+            echo "## Multi-model pipeline"
+            echo ""
+            echo "| Item | Value |"
+            echo "|------|-------|"
+            echo "| Config | config.yaml |"
+            echo "| Classifier | llama3.2:1b |"
+            echo "| Models cached | ~/.ollama |"
+            echo ""
+            if [ -f historical_report.md ]; then
+              echo "### Historical report"
+              head -30 historical_report.md
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: multi-model-results-${{ github.run_number }}
+          path: |
+            results/**
+            historical_report.md
+          retention-days: 30
