@@ -8,8 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_config
-from .models import ModelRouter
+from .models import ModelRouter, OllamaError
 from .storage import ResultStorage
+
+_SKIP_DIR_PARTS = frozenset(
+    {".git", ".github", ".venv", "venv", "node_modules", "results", "tests", "__pycache__"}
+)
+_MAX_FILE_BYTES = 32_000
 
 
 @dataclass
@@ -66,10 +71,18 @@ def _relevant_files(root: Path) -> list[Path]:
     unique = []
     seen = set()
     for path in sorted(files):
-        if path.is_file() and path not in seen and ".git" not in path.parts:
-            seen.add(path)
-            unique.append(path)
-    return unique[:20]
+        if not path.is_file() or path in seen:
+            continue
+        if any(part in _SKIP_DIR_PARTS for part in path.parts):
+            continue
+        try:
+            if path.stat().st_size > _MAX_FILE_BYTES:
+                continue
+        except OSError:
+            continue
+        seen.add(path)
+        unique.append(path)
+    return unique[:12]
 
 
 def analyze_repository(
@@ -85,12 +98,17 @@ def analyze_repository(
             content = file_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        results.append(
-            analyze_content(
-                content,
-                config=cfg,
-                storage=store,
-                source_path=str(file_path),
+        try:
+            results.append(
+                analyze_content(
+                    content,
+                    config=cfg,
+                    storage=store,
+                    source_path=str(file_path),
+                )
             )
-        )
+        except OllamaError as exc:
+            print(f"Skipping {file_path}: {exc}")
+    if not results:
+        raise OllamaError("No files analyzed successfully")
     return results
