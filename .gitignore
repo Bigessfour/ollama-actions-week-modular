@@ -6,3 +6,5 @@ __pycache__/
 htmlcov/
 test-results.xml
 coverage.xml
+historical_report.md
+results/
