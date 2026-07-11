@@ -52,13 +52,43 @@ jobs:
       - name: Run multi-model repository analysis
         run: |
           python - <<'PY'
-          from ollama_pipeline.analysis import analyze_repository
+          from pathlib import Path
+          from ollama_pipeline.analysis import analyze_content
           from ollama_pipeline.config import load_config
+          from ollama_pipeline.storage import ResultStorage
+
           config = load_config()
-          results = analyze_repository(".", config=config)
+          storage = ResultStorage()
+          # CI: small curated set (fast, avoids workflow YAML / huge trees)
+          targets = [
+              "config.yaml",
+              "ollama_pipeline/models.py",
+              "ollama_pipeline/analysis.py",
+              "README.md",
+          ]
+          results = []
+          for rel in targets:
+              path = Path(rel)
+              if not path.is_file():
+                  print(f"Skip missing: {rel}")
+                  continue
+              content = path.read_text(encoding="utf-8", errors="replace")
+              results.append(
+                  analyze_content(
+                      content,
+                      config=config,
+                      storage=storage,
+                      source_path=rel,
+                  )
+              )
+          if not results:
+              raise SystemExit("No target files analyzed")
           print(f"Analyzed {len(results)} files")
           for item in results:
-              print(f"- {item.source_path}: {item.task_classification} via {item.model_used} ({item.execution_time}s)")
+              print(
+                  f"- {item.source_path}: {item.task_classification} "
+                  f"via {item.model_used} ({item.execution_time}s)"
+              )
           PY
 
       - name: Generate historical report
