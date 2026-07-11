@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import functools
+import json
 import logging
+import os
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from typing import Any, Callable, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -51,9 +55,52 @@ def ensure_model(model: str) -> None:
     subprocess.run(["ollama", "pull", model], check=True, timeout=600)
 
 
+def _ollama_base_url() -> str:
+    host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
+    if not host.startswith("http"):
+        host = f"http://{host}"
+    return host.rstrip("/")
+
+
+def _generate_via_api(model: str, prompt: str, timeout: int) -> str:
+    payload = json.dumps(
+        {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {"temperature": 0.3},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"{_ollama_base_url()}/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = json.loads(resp.read().decode("utf-8", errors="replace"))
+    text = (body.get("response") or "").strip()
+    if not text:
+        raise OllamaError("Empty response from Ollama API", model)
+    return text
+
+
 @timed_operation
 def run_model_query(model: str, prompt: str, timeout: int = 60) -> str:
     start = time.time()
+    last_error: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            text = _generate_via_api(model, prompt, timeout=timeout)
+            duration = time.time() - start
+            print(f"Model {model} responded in {duration:.1f}s (API, attempt {attempt})")
+            return text
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OllamaError) as exc:
+            last_error = exc
+            print(f"Ollama API attempt {attempt} failed: {exc}")
+            time.sleep(min(2 * attempt, 6))
+
+    # Last resort: CLI (local dev only; avoid in CI when possible)
     try:
         result = subprocess.run(
             ["ollama", "run", model, prompt],
@@ -61,14 +108,16 @@ def run_model_query(model: str, prompt: str, timeout: int = 60) -> str:
             text=True,
             timeout=timeout,
             check=True,
+            env={**os.environ, "OLLAMA_HOST": _ollama_base_url().replace("http://", "")},
         )
         duration = time.time() - start
-        print(f"Model {model} responded in {duration:.1f}s")
+        print(f"Model {model} responded in {duration:.1f}s (CLI fallback)")
         return result.stdout.strip()
     except subprocess.TimeoutExpired as exc:
         raise OllamaError(f"Query timed out after {timeout}s", model, timeout) from exc
     except subprocess.CalledProcessError as exc:
-        raise OllamaError(f"Query failed: {exc.stderr}", model) from exc
+        detail = (exc.stderr or exc.stdout or str(last_error) or "unknown error")[:500]
+        raise OllamaError(f"Query failed: {detail}", model) from exc
 
 
 class ModelRouter:

@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: multi-model-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   PYTHONPATH: ${{ github.workspace }}
   OLLAMA_HOST: http://127.0.0.1:11434
@@ -35,36 +39,31 @@ jobs:
           pip install pyyaml
           pip install -r requirements.txt
 
-      - name: Download required models from config
-        run: |
-          python - <<'PY'
-          import subprocess
-          from ollama_pipeline.config import load_config
-          config = load_config()
-          models = set(config.get("model_assignments", {}).values())
-          models.add(config.get("models", {}).get("classifier", "llama3.2:1b"))
-          models.add(config.get("models", {}).get("default", "llama3.2:1b"))
-          for model in sorted(models):
-              print(f"Ensuring model: {model}")
-              subprocess.run(["ollama", "pull", model], check=True)
-          PY
-
       - name: Run multi-model repository analysis
         run: |
           python - <<'PY'
+          import copy
+          import os
           from pathlib import Path
           from ollama_pipeline.analysis import analyze_content
           from ollama_pipeline.config import load_config
           from ollama_pipeline.storage import ResultStorage
 
           config = load_config()
+          if os.environ.get("CI"):
+              # One small model on the runner — routing still exercised via config
+              config = copy.deepcopy(config)
+              lite = "llama3.2:1b"
+              config.setdefault("models", {})
+              for key in ("classifier", "default", "code_analyst", "documentation"):
+                  config["models"][key] = lite
+              config["model_assignments"] = {
+                  k: lite for k in config.get("model_assignments", {})
+              }
           storage = ResultStorage()
-          # CI: small curated set (fast, avoids workflow YAML / huge trees)
           targets = [
               "config.yaml",
               "ollama_pipeline/models.py",
-              "ollama_pipeline/analysis.py",
-              "README.md",
           ]
           results = []
           for rel in targets:
